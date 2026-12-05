@@ -1,0 +1,24 @@
+# 运行时生成，不入库
+lowpower.log
+prefs.ini
+state.ini
+video.ini
+video.ini.bak-*
+probe.txt
+
+# 编译中间产物（dist 里的单文件 exe 特意保留，方便直接下载）
+*.pdb
+*.obj
+*.ilk
+*.lib
+*.exp
+
+# 编辑器 / 临时文件
+.vs/
+.vscode/
+.idea/
+*.user
+*.suo
+Thumbs.db
+desktop.ini
+*.zip
