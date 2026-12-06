@@ -58,6 +58,18 @@ namespace LenovoLowPower
         [DllImport("user32.dll", SetLastError = true)]
         public static extern bool PostMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
 
+        public const int WM_SYSCOMMAND = 0x0112;
+        public const int SC_MONITORPOWER = 0xF170;
+
+        [DllImport("user32.dll")]
+        public static extern IntPtr SendMessage(IntPtr hWnd, int msg, IntPtr wParam, IntPtr lParam);
+
+        // 立即关闭显示器：与超时关屏走同一条显示器状态通知，降频逻辑照常触发
+        public static void MonitorOff(IntPtr hwnd)
+        {
+            SendMessage(hwnd, WM_SYSCOMMAND, (IntPtr)SC_MONITORPOWER, (IntPtr)2);
+        }
+
         // 第二个实例用它唤出已在运行的实例（含被隐藏的托盘）
         public static int ShowMessageId = 0;
 
@@ -205,6 +217,7 @@ namespace LenovoLowPower
         private CheckBox chkAuto;
         private Button btnReset;
         private Button btnTray;
+        private Button btnScreenOff;
         private Button btnUninstall;
         private Label lblLowPowerName;
         private Label lblLowPowerState;
@@ -309,20 +322,27 @@ namespace LenovoLowPower
 
             btnReset = new Button();
             btnReset.Text = "回到默认";
-            btnReset.SetBounds(16, 136, 104, 30);
+            btnReset.SetBounds(16, 136, 94, 30);
             btnReset.Click += OnReset;
             Controls.Add(btnReset);
 
             btnTray = new Button();
             btnTray.Text = "隐藏托盘";
-            btnTray.SetBounds(128, 136, 104, 30);
+            btnTray.SetBounds(118, 136, 94, 30);
             btnTray.Enabled = false;
             btnTray.Click += OnTrayButton;
             Controls.Add(btnTray);
 
+            btnScreenOff = new Button();
+            btnScreenOff.Text = "立即关屏";
+            btnScreenOff.SetBounds(220, 136, 94, 30);
+            btnScreenOff.Enabled = false;
+            btnScreenOff.Click += OnScreenOff;
+            Controls.Add(btnScreenOff);
+
             btnUninstall = new Button();
             btnUninstall.Text = "卸载";
-            btnUninstall.SetBounds(240, 136, 104, 30);
+            btnUninstall.SetBounds(322, 136, 94, 30);
             btnUninstall.Click += OnUninstall;
             Controls.Add(btnUninstall);
 
@@ -459,6 +479,15 @@ namespace LenovoLowPower
             if (!enabled) return;
             ApplyShowTray(!showTrayPref, true);
             RefreshState();
+        }
+
+        // 立即关屏：关掉显示器，主窗口同时收进后台，进程和托盘状态不变
+        private void OnScreenOff(object sender, EventArgs e)
+        {
+            if (!enabled) return;
+            Hide();
+            Native.MonitorOff(Handle);
+            Log("立即关屏：显示器已关闭，窗口已收起");
         }
 
         private void SavePrefs()
@@ -875,6 +904,7 @@ namespace LenovoLowPower
 
             btnTray.Enabled = enabled;
             btnTray.Text = showTrayPref ? "隐藏托盘" : "显示托盘";
+            if (btnScreenOff != null) btnScreenOff.Enabled = enabled;
 
             SyncVideoSelection();
         }
