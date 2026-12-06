@@ -474,6 +474,14 @@ namespace LenovoLowPower
         private void RestoreWindow()
         {
             suppressShow = false;
+            // 等待关屏期间把窗口叫回来，就取消这次关屏
+            if (offTimer != null)
+            {
+                offTimer.Stop();
+                offTimer.Dispose();
+                offTimer = null;
+                Log("立即关屏：已取消");
+            }
             if (showTrayPref)
             {
                 if (tray == null) BuildTray();
