@@ -213,6 +213,9 @@ namespace LenovoLowPower
         private const string RunKeyPath = @"Software\Microsoft\Windows\CurrentVersion\Run";
         private const string RunValueName = "LenovoLowPower";
         private const bool ShowTrayDefault = true;
+        // 立即关屏的等待秒数：0 = 不等待，默认 1 秒
+        private const int OffDelayDefault = 1;
+        private const int OffDelayMax = 60;
 
         private CheckBox chkAuto;
         private Button btnReset;
@@ -245,6 +248,13 @@ namespace LenovoLowPower
 
         // 托盘图标：持久开关，界面按钮控制显示与隐藏
         private bool showTrayPref = ShowTrayDefault;
+
+        // 立即关屏的等待秒数
+        private NumericUpDown numOffDelay;
+        private Label lblOffDelayHint;
+        private int offDelaySec = OffDelayDefault;
+        private bool prefsLoading = false;
+        private System.Windows.Forms.Timer offTimer;
 
         private IntPtr hDisp1 = IntPtr.Zero;
         private IntPtr hDisp2 = IntPtr.Zero;
@@ -288,7 +298,7 @@ namespace LenovoLowPower
             FormBorderStyle = FormBorderStyle.FixedSingle;
             MaximizeBox = false;
             StartPosition = FormStartPosition.CenterScreen;
-            ClientSize = new Size(438, 224);
+            ClientSize = new Size(438, 252);
             Font = new Font("Microsoft YaHei UI", 9F);
             try { Icon = Icon.ExtractAssociatedIcon(Application.ExecutablePath); } catch { }
 
@@ -320,36 +330,65 @@ namespace LenovoLowPower
             chkAuto.CheckedChanged += OnAutoChanged;
             Controls.Add(chkAuto);
 
+            Label lblOffDelay = new Label();
+            lblOffDelay.Text = "立即关屏延迟：";
+            lblOffDelay.SetBounds(16, 132, 108, 24);
+            lblOffDelay.TextAlign = ContentAlignment.MiddleLeft;
+            Controls.Add(lblOffDelay);
+
+            numOffDelay = new NumericUpDown();
+            numOffDelay.SetBounds(126, 130, 54, 24);
+            numOffDelay.Minimum = 0;
+            numOffDelay.Maximum = OffDelayMax;
+            numOffDelay.Increment = 1;
+            numOffDelay.Value = OffDelayDefault;
+            numOffDelay.TextAlign = HorizontalAlignment.Center;
+            numOffDelay.ValueChanged += OnOffDelayChanged;
+            Controls.Add(numOffDelay);
+
+            Label lblOffDelayUnit = new Label();
+            lblOffDelayUnit.Text = "秒";
+            lblOffDelayUnit.SetBounds(184, 132, 20, 24);
+            lblOffDelayUnit.TextAlign = ContentAlignment.MiddleLeft;
+            Controls.Add(lblOffDelayUnit);
+
+            lblOffDelayHint = new Label();
+            lblOffDelayHint.ForeColor = Color.Gray;
+            lblOffDelayHint.Text = "0 = 立即关闭";
+            lblOffDelayHint.SetBounds(210, 132, 120, 24);
+            lblOffDelayHint.TextAlign = ContentAlignment.MiddleLeft;
+            Controls.Add(lblOffDelayHint);
+
             btnReset = new Button();
             btnReset.Text = "回到默认";
-            btnReset.SetBounds(16, 136, 94, 30);
+            btnReset.SetBounds(16, 164, 94, 30);
             btnReset.Click += OnReset;
             Controls.Add(btnReset);
 
             btnTray = new Button();
             btnTray.Text = "隐藏托盘";
-            btnTray.SetBounds(118, 136, 94, 30);
+            btnTray.SetBounds(118, 164, 94, 30);
             btnTray.Enabled = false;
             btnTray.Click += OnTrayButton;
             Controls.Add(btnTray);
 
             btnScreenOff = new Button();
             btnScreenOff.Text = "立即关屏";
-            btnScreenOff.SetBounds(220, 136, 94, 30);
+            btnScreenOff.SetBounds(220, 164, 94, 30);
             btnScreenOff.Enabled = false;
             btnScreenOff.Click += OnScreenOff;
             Controls.Add(btnScreenOff);
 
             btnUninstall = new Button();
             btnUninstall.Text = "卸载";
-            btnUninstall.SetBounds(322, 136, 94, 30);
+            btnUninstall.SetBounds(322, 164, 94, 30);
             btnUninstall.Click += OnUninstall;
             Controls.Add(btnUninstall);
 
             Font lpFont = new Font("Microsoft YaHei UI", 10.5F, FontStyle.Bold);
             lblLowPowerName = new Label();
             lblLowPowerName.AutoSize = true;
-            lblLowPowerName.Location = new Point(16, 178);
+            lblLowPowerName.Location = new Point(16, 206);
             lblLowPowerName.TextAlign = ContentAlignment.MiddleLeft;
             lblLowPowerName.Font = lpFont;
             lblLowPowerName.ForeColor = Color.Black;
@@ -358,7 +397,7 @@ namespace LenovoLowPower
 
             lblLowPowerState = new Label();
             lblLowPowerState.AutoSize = true;
-            lblLowPowerState.Location = new Point(120, 178);
+            lblLowPowerState.Location = new Point(120, 206);
             lblLowPowerState.TextAlign = ContentAlignment.MiddleLeft;
             lblLowPowerState.Font = lpFont;
             lblLowPowerState.ForeColor = Color.Gray;
@@ -481,22 +520,50 @@ namespace LenovoLowPower
             RefreshState();
         }
 
-        // 立即关屏：关掉显示器，主窗口同时收进后台，进程和托盘状态不变
-        // 延迟 1 秒再发关屏：点击本身（鼠标抬起、手离开鼠标）算输入，立刻发会被这次输入唤醒，看起来像闪一下
+        // 立即关屏：按界面设置的秒数等待后再关显示器，主窗口同时收进后台，进程和托盘状态不变
+        // 延迟是必要的：点击本身（鼠标抬起、手离开鼠标）算输入，立刻发会被这次输入唤醒，看起来像闪一下
         private void OnScreenOff(object sender, EventArgs e)
         {
             if (!enabled) return;
             Hide();
-            Log("立即关屏：窗口已收起，1 秒后关闭显示器");
-            System.Windows.Forms.Timer delay = new System.Windows.Forms.Timer();
-            delay.Interval = 1000;
-            delay.Tick += delegate
+
+            if (offTimer != null)
             {
-                delay.Stop();
-                delay.Dispose();
+                offTimer.Stop();
+                offTimer.Dispose();
+                offTimer = null;
+            }
+
+            int sec = offDelaySec;
+            if (sec <= 0)
+            {
+                Native.MonitorOff(Handle);
+                Log("立即关屏：窗口已收起，显示器已关闭");
+                return;
+            }
+
+            Log("立即关屏：窗口已收起，" + sec + " 秒后关闭显示器");
+            offTimer = new System.Windows.Forms.Timer();
+            offTimer.Interval = sec * 1000;
+            offTimer.Tick += delegate
+            {
+                if (offTimer != null)
+                {
+                    offTimer.Stop();
+                    offTimer.Dispose();
+                    offTimer = null;
+                }
                 if (!IsDisposed && IsHandleCreated) Native.MonitorOff(Handle);
             };
-            delay.Start();
+            offTimer.Start();
+        }
+
+        private void OnOffDelayChanged(object sender, EventArgs e)
+        {
+            if (prefsLoading || loading) return;
+            offDelaySec = (int)numOffDelay.Value;
+            SavePrefs();
+            Log("立即关屏延迟：" + offDelaySec + " 秒");
         }
 
         private void SavePrefs()
@@ -504,7 +571,8 @@ namespace LenovoLowPower
             try
             {
                 File.WriteAllText(prefsPath,
-                    "tray=" + (showTrayPref ? "1" : "0") + Environment.NewLine,
+                    "tray=" + (showTrayPref ? "1" : "0") + Environment.NewLine +
+                    "offdelay=" + offDelaySec + Environment.NewLine,
                     new UTF8Encoding(false));
             }
             catch { }
@@ -517,6 +585,7 @@ namespace LenovoLowPower
 
         private void LoadPrefs()
         {
+            prefsLoading = true;
             try
             {
                 if (!File.Exists(prefsPath)) return;
@@ -529,9 +598,20 @@ namespace LenovoLowPower
                         showTrayPref = t.Substring(5).Trim() != "0";
                         Log("载入托盘设置：" + (showTrayPref ? "显示" : "隐藏"));
                     }
+                    else if (t.StartsWith("offdelay="))
+                    {
+                        int v;
+                        if (int.TryParse(t.Substring(9).Trim(), out v) && v >= 0 && v <= OffDelayMax)
+                        {
+                            offDelaySec = v;
+                            numOffDelay.Value = v;
+                            Log("载入关屏延迟：" + v + " 秒");
+                        }
+                    }
                 }
             }
             catch { }
+            finally { prefsLoading = false; }
         }
 
         // 托盘退出：等价于「回到默认」，然后结束进程
@@ -834,6 +914,10 @@ namespace LenovoLowPower
             RestoreVideo();
             ApplyShowTray(ShowTrayDefault, false);
             DeletePrefs();
+            prefsLoading = true;
+            offDelaySec = OffDelayDefault;
+            if (numOffDelay != null) numOffDelay.Value = OffDelayDefault;
+            prefsLoading = false;
             loading = true;
             chkAuto.Checked = false;
             loading = false;
