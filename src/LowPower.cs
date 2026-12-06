@@ -482,12 +482,21 @@ namespace LenovoLowPower
         }
 
         // 立即关屏：关掉显示器，主窗口同时收进后台，进程和托盘状态不变
+        // 延迟 1 秒再发关屏：点击本身（鼠标抬起、手离开鼠标）算输入，立刻发会被这次输入唤醒，看起来像闪一下
         private void OnScreenOff(object sender, EventArgs e)
         {
             if (!enabled) return;
             Hide();
-            Native.MonitorOff(Handle);
-            Log("立即关屏：显示器已关闭，窗口已收起");
+            Log("立即关屏：窗口已收起，1 秒后关闭显示器");
+            System.Windows.Forms.Timer delay = new System.Windows.Forms.Timer();
+            delay.Interval = 1000;
+            delay.Tick += delegate
+            {
+                delay.Stop();
+                delay.Dispose();
+                if (!IsDisposed && IsHandleCreated) Native.MonitorOff(Handle);
+            };
+            delay.Start();
         }
 
         private void SavePrefs()
